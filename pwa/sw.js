@@ -1,4 +1,4 @@
-const CACHE_NAME = "scanentrega-v5";
+const CACHE_NAME = "scanentrega-v6";
 const APP_SHELL = [
   "./index.html",
   "./offline.html",
@@ -6,6 +6,7 @@ const APP_SHELL = [
   "./css/style.css",
   "./js/config.js",
   "./js/app.js",
+  "./js/api.js",
   "./js/camera.js",
   "./js/quality.js",
   "./js/db.js",
@@ -44,6 +45,8 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
+  // Respostas autenticadas da API (unidades, moradores) nunca vão para o cache.
+  if (request.headers.has("Authorization") || request.headers.has("X-API-Key")) return;
 
   const requestUrl = new URL(request.url);
   const scopeUrl = new URL(self.registration.scope);

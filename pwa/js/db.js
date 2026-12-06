@@ -1,4 +1,4 @@
-import { MAX_QUEUE_SIZE, SYNC_LOCK_TTL_MS } from "./config.js";
+import { MAX_QUEUE_SIZE, SYNC_LOCK_TTL_MS, newId } from "./config.js";
 
 const Dexie = window.Dexie;
 if (!Dexie) throw new Error("Dexie não foi carregado. Verifique vendor/dexie.min.js.");
@@ -8,6 +8,22 @@ database.version(1).stores({
   fotos: "++id, timestamp, batchId, status, nextAttemptAt",
   locks: "&name, expiresAt",
 });
+// v2: cada foto ganha uma chave de idempotência estável (Idempotency-Key), gerada na captura e
+// repetida em todas as tentativas de envio, e guarda o resultado da API quando ele pede ação.
+database.version(2).stores({
+  fotos: "++id, timestamp, batchId, status, nextAttemptAt",
+  locks: "&name, expiresAt",
+}).upgrade((transaction) => transaction.table("fotos").toCollection().modify((photo) => {
+  photo.idempotencyKey ??= newId();
+  photo.unitId ??= null;
+  photo.result ??= null;
+}));
+
+/**
+ * Photo states: "pendente" (waiting to be sent), "enviando", "erro" (permanent failure),
+ * "confirmacao" (the API asks the doorman to confirm or correct the reading) and
+ * "falhou" (the API could not read the label; inform the unit or take a new photo).
+ */
 
 /**
  * Persists an approved image unless the configured queue limit has been reached.
@@ -30,6 +46,9 @@ export async function adicionarFoto(blob, batchId, captureMetadata) {
       timestamp: Date.now(),
       batchId,
       captureMetadata,
+      idempotencyKey: newId(),
+      unitId: null,
+      result: null,
       status: "pendente",
       tentativas: 0,
       nextAttemptAt: 0,
@@ -75,6 +94,54 @@ export async function confirmarEnvio(id) {
 }
 
 /**
+ * Keeps a sent photo whose API result needs the doorman: confirmation or a failed reading.
+ * The photo stays on the device only until the doorman resolves or removes it.
+ * @param {number} id
+ * @param {"confirmacao" | "falhou"} status
+ * @param {Object} result API response body.
+ * @returns {Promise<void>}
+ */
+export async function registrarResultado(id, status, result) {
+  await database.transaction("rw", database.fotos, async () => {
+    const photo = await database.fotos.get(id);
+    if (photo?.status !== "enviando") return;
+    await database.fotos.update(id, { status, result, lastError: null, nextAttemptAt: 0 });
+  });
+}
+
+/**
+ * Deletes a photo whose package was registered after a confirmation.
+ * @param {number} id
+ * @returns {Promise<void>}
+ */
+export async function removerResolvida(id) {
+  await database.fotos.delete(id);
+}
+
+/**
+ * Re-queues a failed reading with the unit informed by the doorman.
+ * A new idempotency key is required: the API rejects the old key with different data.
+ * @param {number} id
+ * @param {string} unitId
+ * @returns {Promise<void>}
+ */
+export async function reenviarComUnidade(id, unitId) {
+  await database.transaction("rw", database.fotos, async () => {
+    const photo = await database.fotos.get(id);
+    if (photo?.status !== "falhou") throw new Error("Somente uma leitura que falhou pode ser reenviada.");
+    await database.fotos.update(id, {
+      status: "pendente",
+      unitId,
+      idempotencyKey: newId(),
+      result: null,
+      tentativas: 0,
+      nextAttemptAt: 0,
+      lastError: null,
+    });
+  });
+}
+
+/**
  * Removes pending and erro photos, leaving active uploads untouched.
  * @returns {Promise<number>} Number of removed records.
  */
@@ -92,7 +159,7 @@ export async function limparFila() {
 /**
  * Updates status and optional retry/error metadata.
  * @param {number} id
- * @param {"pendente" | "enviando" | "erro"} status
+ * @param {"pendente" | "enviando" | "erro" | "confirmacao"} status
  * @param {Record<string, unknown>} [changes]
  * @returns {Promise<void>}
  */

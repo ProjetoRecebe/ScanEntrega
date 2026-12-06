@@ -13,6 +13,7 @@ import {
   confirmarEnvio,
   liberarLockSync,
   listarFotos,
+  registrarResultado,
   renovarLockSync,
 } from "./db.js";
 import { mockUpload } from "./mock-api.js";
@@ -94,6 +95,7 @@ export async function syncQueue({ manual = false } = {}) {
   let acquired = false;
   let sent = 0;
   let failed = 0;
+  let review = 0;
   let pausedForAuth = false;
   let retryScheduled = false;
   let leaseLost = false;
@@ -151,6 +153,9 @@ export async function syncQueue({ manual = false } = {}) {
       let headers;
       try {
         headers = await getAuthHeaders();
+        // A mesma chave em todas as tentativas: se a resposta se perder, a API devolve o
+        // processamento já gravado em vez de registrar outra encomenda.
+        if (photo.idempotencyKey) headers.set("Idempotency-Key", photo.idempotencyKey);
       } catch (error) {
         await updatePhoto(photo.id, "pendente", {
           lastError: `Falha ao obter autenticação: ${error.message}`,
@@ -169,6 +174,7 @@ export async function syncQueue({ manual = false } = {}) {
         formData.append("photo", photo.blob, `captura-${photo.id}.jpg`);
         formData.append("batchId", photo.batchId);
         formData.append("capturedAt", new Date(photo.timestamp).toISOString());
+        if (photo.unitId) formData.append("unit_id", photo.unitId);
         for (const [key, value] of Object.entries(photo.captureMetadata ?? {})) {
           if (value !== null && value !== undefined) formData.append(key, String(value));
         }
@@ -210,8 +216,16 @@ export async function syncQueue({ manual = false } = {}) {
       }
 
       if (response.ok) {
-        await confirmarEnvio(photo.id);
-        sent += 1;
+        // A RecebeAPI responde 200 sem registrar quando a leitura pede conferência ou falhou;
+        // a foto fica no aparelho até o porteiro resolver. Respostas sem "status" (mocks) são sucesso.
+        const body = await response.json().catch(() => null);
+        if (body?.status === "confirmation_required" || body?.status === "failed") {
+          await registrarResultado(photo.id, body.status === "failed" ? "falhou" : "confirmacao", body);
+          review += 1;
+        } else {
+          await confirmarEnvio(photo.id);
+          sent += 1;
+        }
         await handlers.onChange();
         continue;
       }
@@ -231,17 +245,22 @@ export async function syncQueue({ manual = false } = {}) {
       }
 
       failed += 1;
+      const errorBody = await response.json().catch(() => null);
+      const detail = typeof errorBody?.detail === "string" ? ` ${errorBody.detail}` : "";
       await updatePhoto(photo.id, "erro", {
-        lastError: `Falha permanente (HTTP ${response.status}).`,
+        lastError: `Falha permanente (HTTP ${response.status}).${detail}`,
         nextAttemptAt: 0,
       });
     }
 
-    const remaining = (await listarFotos()).length;
+    const remaining = (await listarFotos()).filter((photo) => photo.status === "pendente").length;
     if (!pausedForAuth && !retryScheduled && !leaseLost) {
-      handlers.onStatus(`${sent} enviada(s), ${failed} falha(s) permanente(s), ${remaining} na fila.`);
+      const toReview = review ? `, ${review} para conferir` : "";
+      handlers.onStatus(
+        `${sent} enviada(s)${toReview}, ${failed} falha(s) permanente(s), ${remaining} pendente(s) na fila.`,
+      );
     }
-    return { sent, failed, remaining };
+    return { sent, failed, review, remaining };
   } finally {
     if (heartbeat) clearInterval(heartbeat);
     try {

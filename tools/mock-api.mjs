@@ -13,7 +13,7 @@ function sendJson(response, status, body, origin) {
     ...(origin === allowedOrigin ? {
       "Access-Control-Allow-Origin": origin,
       "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Authorization, Content-Type",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type, Idempotency-Key",
       Vary: "Origin",
     } : {}),
   });
@@ -113,7 +113,7 @@ const server = createServer(async (request, response) => {
     response.writeHead(204, {
       "Access-Control-Allow-Origin": origin ?? allowedOrigin,
       "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Authorization, Content-Type",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type, Idempotency-Key",
       "Access-Control-Max-Age": "600",
       Vary: "Origin",
     });

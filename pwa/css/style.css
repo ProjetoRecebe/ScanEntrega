@@ -384,3 +384,66 @@ button:focus-visible {
   }
 
 }
+
+.photo-card.is-review {
+  flex-basis: 184px;
+  border-color: #fdb022;
+  background: #fffaeb;
+}
+
+.photo-card.is-review img {
+  width: 182px;
+}
+
+.photo-card.is-review .photo-card-label {
+  white-space: normal;
+}
+
+.photo-card.is-review .photo-card-actions {
+  flex-wrap: wrap;
+}
+
+.photo-card-suggestion {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.device-key {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.device-key summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.device-key .form-stack {
+  margin-top: 10px;
+}
+
+.review-dialog {
+  width: min(100% - 24px, 520px);
+  max-height: calc(100vh - 24px);
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.review-dialog::backdrop {
+  background: rgb(23 32 51 / 55%);
+}
+
+.review-dialog h2 {
+  margin: 0;
+}
+
+.review-photo {
+  width: 100%;
+  max-height: 40vh;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #e9edf5;
+}
