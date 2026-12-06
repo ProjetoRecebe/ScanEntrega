@@ -1,11 +1,28 @@
-import { API_URL, MAX_QUEUE_SIZE } from "./config.js";
+import {
+  API_URL,
+  MAX_QUEUE_SIZE,
+  getDeviceKey,
+  setDeviceKey,
+  usesRealApi,
+} from "./config.js";
+import {
+  confirmProcessing,
+  describeReasons,
+  getProcessing,
+  listResidents,
+  listUnits,
+  unitLabel,
+} from "./api.js";
 import { CameraController } from "./camera.js";
 import {
   adicionarFoto,
+  atualizarStatus,
   limparFila,
   listarFotos,
   recuperarEnviosInterrompidos,
+  reenviarComUnidade,
   removerFoto,
+  removerResolvida,
   tentarNovamente,
 } from "./db.js";
 import { assessImage } from "./quality.js";
@@ -51,6 +68,29 @@ const sendButton = document.querySelector("#send-button");
 const clearButton = document.querySelector("#clear-button");
 const logoutButton = document.querySelector("#logout-button");
 const updateButton = document.querySelector("#update-button");
+const deviceKeyPanel = document.querySelector("#device-key-panel");
+const deviceKeyForm = document.querySelector("#device-key-form");
+const deviceKeyInput = document.querySelector("#device-key-input");
+const deviceKeyState = document.querySelector("#device-key-state");
+const deviceKeyRemove = document.querySelector("#device-key-remove");
+const reviewDialog = document.querySelector("#review-dialog");
+const reviewForm = document.querySelector("#review-form");
+const reviewTitle = document.querySelector("#review-title");
+const reviewPhoto = document.querySelector("#review-photo");
+const reviewReasons = document.querySelector("#review-reasons");
+const reviewUnit = document.querySelector("#review-unit");
+const reviewRecipient = document.querySelector("#review-recipient");
+const reviewRecipientLabel = document.querySelector("#review-recipient-label");
+const reviewError = document.querySelector("#review-error");
+const reviewSubmit = document.querySelector("#review-submit");
+const reviewCancel = document.querySelector("#review-cancel");
+if (
+  !deviceKeyPanel || !deviceKeyForm || !deviceKeyInput || !deviceKeyState || !deviceKeyRemove
+  || !reviewDialog || !reviewForm || !reviewTitle || !reviewPhoto || !reviewReasons || !reviewUnit
+  || !reviewRecipient || !reviewRecipientLabel || !reviewError || !reviewSubmit || !reviewCancel
+) {
+  throw new Error("A interface do ScanEntrega está incompleta.");
+}
 if (
   !loginForm || !loginSection || !workflowSection || !queueSection
   || !employeeEmail || !employeePassword || !employeeName || !condominiumSelect
@@ -129,6 +169,8 @@ async function refreshQueue() {
   renderPhotos(photos, {
     onRemove: (id) => void handleRemove(id),
     onRetry: (id) => void handleRetry(id),
+    onReview: (id) => void openReview(id, "confirmar"),
+    onInformUnit: (id) => void openReview(id, "unidade"),
   });
   const remainingSlots = MAX_QUEUE_SIZE - photos.length;
   setQueueWarning(
@@ -140,6 +182,11 @@ async function refreshQueue() {
 
 async function handleRemove(id) {
   try {
+    const photo = (await listarFotos()).find((item) => item.id === id);
+    if (
+      (photo?.status === "confirmacao" || photo?.status === "falhou")
+      && !window.confirm("A encomenda desta foto ainda não foi registrada. Remover mesmo assim?")
+    ) return;
     await removerFoto(id);
     await refreshQueue();
     setStatus("Foto removida da fila.");
@@ -225,17 +272,23 @@ async function handleCapture() {
     validatedLocation = latestValidation;
     locationResult.className = "location-result is-approved";
     locationResult.textContent = `Local confirmado para esta foto: ${latestValidation.reason}${latestValidation.isMock ? " (local simulado)" : ""}`;
-    const blob = await camera.capture();
-    if (!blob) return;
-    const quality = await assessImage(blob);
+    const photo = await camera.capture();
+    if (!photo) return;
+    const quality = await assessImage(photo.blob);
     if (!quality.accepted) {
       setStatus(`Foto inadequada. Ajuste a luz/posição e tente novamente (${quality.reason}).`);
       return;
     }
 
-    await adicionarFoto(blob, batchId, captureMetadata());
+    await adicionarFoto(photo.blob, batchId, {
+      ...captureMetadata(),
+      photoWidth: photo.width,
+      photoHeight: photo.height,
+      photoSource: photo.source,
+    });
     await refreshQueue();
-    setStatus("Foto capturada e salva na fila com os dados do funcionário e da localização.");
+    const size = photo.width ? ` (${photo.width}×${photo.height})` : "";
+    setStatus(`Foto capturada${size} e salva na fila com os dados do funcionário e da localização.`);
   } catch (error) {
     setStatus(`Não foi possível capturar a foto: ${error.message}`);
   } finally {
@@ -386,6 +439,191 @@ function handleStopCamera() {
   setStatus("Captura encerrada. A câmera foi desligada.");
 }
 
+function showDeviceKeyState() {
+  deviceKeyPanel.hidden = !usesRealApi();
+  const saved = Boolean(getDeviceKey());
+  deviceKeyState.textContent = saved
+    ? "Há uma chave salva neste aparelho. Para trocá-la, cole a nova e salve."
+    : "Nenhuma chave salva. Peça ao responsável pela RecebeAPI uma chave do perfil pwa para este aparelho.";
+  deviceKeyRemove.disabled = !saved;
+  if (!saved && usesRealApi()) deviceKeyPanel.open = true;
+}
+
+function handleSaveDeviceKey(event) {
+  event.preventDefault();
+  if (!deviceKeyInput.value.trim()) {
+    setStatus("Cole a chave do aparelho antes de salvar.");
+    return;
+  }
+  try {
+    setDeviceKey(deviceKeyInput.value);
+  } catch (error) {
+    setStatus(`Não foi possível salvar a chave: ${error.message}`);
+    return;
+  }
+  deviceKeyInput.value = "";
+  deviceKeyPanel.open = false;
+  showDeviceKeyState();
+  setStatus("Chave do aparelho salva.");
+  if (navigator.onLine && employee) {
+    void syncQueue({ manual: true }).catch((error) => setStatus(`Falha no envio: ${error.message}`));
+  }
+}
+
+function handleRemoveDeviceKey() {
+  if (!window.confirm("Remover a chave deste aparelho? Os envios ficarão pausados até salvar outra.")) return;
+  setDeviceKey("");
+  showDeviceKeyState();
+  setStatus("Chave do aparelho removida.");
+}
+
+function requireDeviceKey(message) {
+  setStatus(message);
+  if (usesRealApi()) deviceKeyPanel.open = true;
+}
+
+// Conferência de uma leitura pendente ("confirmar") ou reenvio com a unidade ("unidade").
+let review = null;
+
+function option(value, text, selected = false) {
+  const element = document.createElement("option");
+  element.value = value;
+  element.textContent = text;
+  element.selected = selected;
+  return element;
+}
+
+function showReviewError(message) {
+  reviewError.textContent = message;
+  reviewError.hidden = !message;
+}
+
+async function loadResidents(unitId, selectedId = null) {
+  reviewRecipient.replaceChildren(option("", unitId ? "Carregando moradores…" : "Escolha a unidade primeiro"));
+  reviewRecipient.disabled = true;
+  if (!unitId) return;
+  const residents = await listResidents(unitId);
+  if (review?.unitId !== unitId) return;
+  reviewRecipient.replaceChildren(
+    option("", residents.length ? "Selecione o destinatário" : "Nenhum morador ativo nesta unidade"),
+    ...residents.map((resident) => option(resident.id, resident.name, resident.id === selectedId)),
+  );
+  reviewRecipient.disabled = residents.length === 0;
+}
+
+async function openReview(id, mode) {
+  const photo = (await listarFotos()).find((item) => item.id === id);
+  if (!photo) return;
+  const suggestion = mode === "confirmar" ? photo.result?.suggestion ?? null : null;
+  review = { id, mode, photo, unitId: suggestion?.unit_id ?? null, url: URL.createObjectURL(photo.blob) };
+  reviewPhoto.src = review.url;
+  reviewTitle.textContent = mode === "confirmar" ? "Conferir leitura" : "Informar a unidade";
+  reviewReasons.textContent = mode === "confirmar"
+    ? `A leitura precisa de conferência: ${describeReasons(photo.result?.reasons) || "confirme os dados"}.`
+    : photo.result?.message ?? "A etiqueta não pôde ser lida. Informe a unidade para reenviar a foto.";
+  reviewRecipient.hidden = mode !== "confirmar";
+  reviewRecipientLabel.hidden = mode !== "confirmar";
+  reviewRecipient.required = mode === "confirmar";
+  reviewSubmit.textContent = mode === "confirmar" ? "Registrar encomenda" : "Reenviar com a unidade";
+  reviewUnit.replaceChildren(option("", "Carregando unidades…"));
+  reviewRecipient.replaceChildren();
+  reviewSubmit.disabled = true;
+  showReviewError("");
+  reviewDialog.showModal();
+  try {
+    const units = await listUnits();
+    if (review?.id !== id) return;
+    reviewUnit.replaceChildren(
+      option("", "Selecione a unidade"),
+      ...units.map((unit) => option(unit.id, unitLabel(unit), unit.id === review.unitId)),
+    );
+    if (mode === "confirmar") await loadResidents(review.unitId, suggestion?.recipient_id ?? null);
+    reviewSubmit.disabled = false;
+  } catch (error) {
+    showReviewError(error.message);
+    if (error.status === 401) requireDeviceKey(error.message);
+  }
+}
+
+function closeReview() {
+  if (reviewDialog.open) reviewDialog.close();
+}
+
+reviewDialog.addEventListener("close", () => {
+  if (review?.url) URL.revokeObjectURL(review.url);
+  reviewPhoto.removeAttribute("src");
+  review = null;
+});
+
+async function handleReviewUnitChange() {
+  if (!review) return;
+  review.unitId = reviewUnit.value || null;
+  if (review.mode !== "confirmar") return;
+  try {
+    await loadResidents(review.unitId);
+  } catch (error) {
+    showReviewError(error.message);
+  }
+}
+
+async function finishConfirmation(id, message) {
+  await removerResolvida(id);
+  closeReview();
+  await refreshQueue();
+  setStatus(message);
+}
+
+async function handleReviewSubmit(event) {
+  event.preventDefault();
+  if (!review) return;
+  const { id, mode, photo } = review;
+  const unitId = reviewUnit.value;
+  const recipientId = reviewRecipient.value;
+  if (!unitId || (mode === "confirmar" && !recipientId)) {
+    showReviewError(mode === "confirmar" ? "Escolha a unidade e o destinatário." : "Escolha a unidade.");
+    return;
+  }
+  reviewSubmit.disabled = true;
+  showReviewError("");
+  try {
+    if (mode === "unidade") {
+      await reenviarComUnidade(id, unitId);
+      closeReview();
+      await refreshQueue();
+      setStatus("Foto pronta para reenvio com a unidade informada.");
+      if (navigator.onLine && employee) await syncQueue({ manual: true });
+      return;
+    }
+    const processingId = photo.result.processing_id;
+    try {
+      await confirmProcessing(processingId, { unitId, recipientId });
+      await finishConfirmation(id, "Encomenda registrada após a conferência.");
+    } catch (error) {
+      if (error.status === 409) {
+        // Já registrada (por exemplo, em outro aparelho), com falha ou expirada.
+        const current = await getProcessing(processingId).catch(() => null);
+        if (current?.status === "registered") {
+          await finishConfirmation(id, "Esta encomenda já estava registrada.");
+          return;
+        }
+        await atualizarStatus(id, "erro", {
+          lastError: "A leitura não pode mais ser confirmada (expirou ou falhou). Tire uma nova foto.",
+        });
+        closeReview();
+        await refreshQueue();
+        setStatus("A leitura não pode mais ser confirmada. Tire uma nova foto.");
+        return;
+      }
+      if (error.status === 401) requireDeviceKey(error.message);
+      showReviewError(error.message);
+    }
+  } catch (error) {
+    showReviewError(error.message);
+  } finally {
+    if (review) reviewSubmit.disabled = false;
+  }
+}
+
 function showUpdateAvailable(registration) {
   if (!registration.waiting) return;
   serviceWorkerRegistration = registration;
@@ -417,6 +655,11 @@ async function registerServiceWorker() {
 }
 
 loginForm.addEventListener("submit", (event) => void handleLogin(event));
+deviceKeyForm.addEventListener("submit", handleSaveDeviceKey);
+deviceKeyRemove.addEventListener("click", handleRemoveDeviceKey);
+reviewForm.addEventListener("submit", (event) => void handleReviewSubmit(event));
+reviewUnit.addEventListener("change", () => void handleReviewUnitChange());
+reviewCancel.addEventListener("click", closeReview);
 logoutButton.addEventListener("click", handleLogout);
 condominiumSelect.addEventListener("change", () => {
   locationValidationId += 1;
@@ -480,14 +723,17 @@ configurarSincronizacao({
   onChange: refreshQueue,
   onProgress: (current, total) => setStatus(`Enviando ${current} de ${total}…`),
   onStatus: setStatus,
-  onAuthRequired: () => setStatus(
-    "Autenticação necessária ou indisponível. Atualize o token no provedor de autenticação e tente novamente.",
+  onAuthRequired: () => requireDeviceKey(
+    usesRealApi()
+      ? "Chave do aparelho ausente, inválida ou vencida. Informe uma chave válida em Chave do aparelho."
+      : "Autenticação necessária ou indisponível. Atualize o token no provedor de autenticação e tente novamente.",
   ),
 });
 
 async function initialize() {
   checkSecureContext();
   updateConnectionStatus();
+  showDeviceKeyState();
   await registerServiceWorker();
   const recovered = await recuperarEnviosInterrompidos();
   await refreshQueue();

@@ -1,9 +1,50 @@
+import { describeReasons, unitLabel } from "./api.js";
+
 const objectUrls = new Map();
+
+function photoLabel(photo) {
+  if (photo.status === "enviando") return "Enviando…";
+  if (photo.status === "erro") return `Erro${photo.lastError ? `: ${photo.lastError}` : ""}`;
+  if (photo.status === "confirmacao") {
+    const reasons = describeReasons(photo.result?.reasons);
+    return `Conferir${reasons ? `: ${reasons}` : ""}`;
+  }
+  if (photo.status === "falhou") {
+    return `Etiqueta não lida${photo.result?.message ? `: ${photo.result.message}` : ""}`;
+  }
+  return photo.unitId ? "Pendente (com unidade informada)" : "Pendente";
+}
+
+function suggestionText(suggestion) {
+  if (!suggestion) return "";
+  const parts = [
+    suggestion.unit_identifier ? unitLabel({ identifier: suggestion.unit_identifier, block: suggestion.unit_block }) : null,
+    suggestion.recipient_name,
+    suggestion.tracking_code,
+  ].filter(Boolean);
+  return parts.length ? `Sugestão: ${parts.join(" · ")}` : "Sem sugestão de unidade ou destinatário.";
+}
+
+function actionButton(text, label, onClick, disabled = false) {
+  const button = document.createElement("button");
+  button.className = "photo-action";
+  button.type = "button";
+  button.textContent = text;
+  button.disabled = disabled;
+  button.setAttribute("aria-label", label);
+  button.addEventListener("click", onClick);
+  return button;
+}
 
 /**
  * Renders thumbnails and revokes URLs for records no longer in the queue.
  * @param {Array<Object>} photos
- * @param {{ onRemove: (id: number) => void, onRetry: (id: number) => void }} actions
+ * @param {{
+ *   onRemove: (id: number) => void,
+ *   onRetry: (id: number) => void,
+ *   onReview: (id: number) => void,
+ *   onInformUnit: (id: number) => void,
+ * }} actions
  */
 export function renderPhotos(photos, actions) {
   const list = document.querySelector("#photo-list");
@@ -41,7 +82,8 @@ export function renderPhotos(photos, actions) {
     }
 
     const card = document.createElement("article");
-    card.className = `photo-card${photo.status === "erro" ? " is-error" : ""}`;
+    const needsReview = photo.status === "confirmacao" || photo.status === "falhou";
+    card.className = `photo-card${photo.status === "erro" ? " is-error" : ""}${needsReview ? " is-review" : ""}`;
     const image = document.createElement("img");
     image.src = url;
     image.alt = `Foto capturada ${new Date(photo.timestamp).toLocaleString("pt-BR")}`;
@@ -49,24 +91,31 @@ export function renderPhotos(photos, actions) {
 
     const label = document.createElement("div");
     label.className = "photo-card-label";
-    label.textContent = photo.status === "enviando"
-      ? "Enviando…"
-      : photo.status === "erro"
-        ? `Erro${photo.lastError ? `: ${photo.lastError}` : ""}`
-        : "Pendente";
+    label.textContent = photoLabel(photo);
     if (photo.lastError) label.title = photo.lastError;
+    if (photo.status === "confirmacao") {
+      const suggestion = document.createElement("span");
+      suggestion.className = "photo-card-suggestion";
+      suggestion.textContent = suggestionText(photo.result?.suggestion);
+      label.append(document.createElement("br"), suggestion);
+    }
 
     const actionsElement = document.createElement("div");
     actionsElement.className = "photo-card-actions";
     if (photo.status === "erro") {
-      const retryButton = document.createElement("button");
-      retryButton.className = "photo-action";
-      retryButton.type = "button";
-      retryButton.textContent = "Tentar";
-      retryButton.disabled = busy;
-      retryButton.setAttribute("aria-label", "Tentar enviar esta foto novamente");
-      retryButton.addEventListener("click", () => actions.onRetry(photo.id));
-      actionsElement.append(retryButton);
+      actionsElement.append(actionButton(
+        "Tentar", "Tentar enviar esta foto novamente", () => actions.onRetry(photo.id), busy,
+      ));
+    }
+    if (photo.status === "confirmacao") {
+      actionsElement.append(actionButton(
+        "Conferir", "Conferir a leitura e registrar a encomenda", () => actions.onReview(photo.id),
+      ));
+    }
+    if (photo.status === "falhou") {
+      actionsElement.append(actionButton(
+        "Informar unidade", "Informar a unidade e reenviar esta foto", () => actions.onInformUnit(photo.id), busy,
+      ));
     }
 
     const removeButton = document.createElement("button");

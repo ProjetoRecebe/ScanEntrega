@@ -40,19 +40,56 @@ mantidas no IndexedDB enquanto aguardam envio.
 
 ## Configuração da API
 
-- Para integrar o backend real, altere `API_URL` em `pwa/js/config.js` para o
+### RecebeAPI
+
+- Defina `API_URL` em `pwa/js/config.js` como o endpoint de envio da RecebeAPI,
+  por exemplo `https://api.exemplo.com.br/v1/encomendas`. As demais rotas
+  (`/v1/processamentos`, `/v1/unidades`) são derivadas desse endereço.
+- **Chave do aparelho.** Com uma API real, aparece o painel **Chave do aparelho**
+  depois do login. Cole nele a chave do perfil `pwa` emitida pelo operador da
+  RecebeAPI para este aparelho (`recebeapi.admin emitir-chave --perfil pwa`).
+  Ela fica no `localStorage` deste navegador e vai em `Authorization: Bearer`.
+  A chave vence em 90 dias e pode ser revogada; uma chave ausente, inválida ou
+  vencida pausa a fila e abre o painel. Quem tem acesso ao aparelho pode copiar
+  a chave: use uma por aparelho e revogue a de um aparelho perdido.
+- **Idempotência.** Cada foto recebe na captura um UUID que vai em
+  `Idempotency-Key` em todas as tentativas. Se a resposta se perder, a API
+  devolve o processamento já gravado, sem registrar outra encomenda.
+- **Resultado.** A foto só sai do aparelho quando a encomenda é registrada:
+  - `201 registered`: encomenda registrada; a foto é removida da fila.
+  - `200 confirmation_required`: o cartão fica amarelo, com os motivos e a
+    sugestão. **Conferir** abre a foto, a unidade e os moradores dela
+    (`GET /v1/unidades` e `/v1/unidades/{id}/moradores`); o porteiro confirma
+    ou corrige, e a PWA chama `POST /v1/processamentos/{id}/confirmacao`.
+  - `200 failed`: a etiqueta não foi lida. **Informar unidade** reenvia a
+    mesma foto com `unit_id`, com uma nova chave de idempotência; o resultado
+    volta a seguir as regras acima. Ou remova a foto e tire outra.
+  - Uma conferência que a API recusa com `409` vira erro, exceto se a
+    encomenda já estava registrada (por exemplo, por outro aparelho).
+- **Resolução.** A câmera pede até 3840×2160 e a foto é tirada com
+  `ImageCapture.takePhoto()` quando o navegador oferece (Chrome no Android),
+  na resolução do sensor. Sem ela, usa o quadro do vídeo. A foto é reduzida a
+  no máximo 4000 px no lado maior e 9 MiB (a API aceita 10 MiB e lê em até
+  3000 px). Largura, altura e origem (`foto` ou `video`) vão como campos extras,
+  ignorados pela API.
+
+### Outros servidores
+
+- Para integrar outro backend, altere `API_URL` em `pwa/js/config.js` para o
   endpoint HTTPS que aceita `multipart/form-data`, incluindo o campo `photo`;
-  `batchId` e `capturedAt` também são enviados como texto.
+  `batchId` e `capturedAt` também são enviados como texto. Uma resposta `2xx`
+  sem `status` igual a `confirmation_required` ou `failed` conta como sucesso.
 - O login atual é apenas uma simulação local em `pwa/js/mock-workflow.js`.
   Usuários, senhas, condomínios e coordenadas são exemplos públicos; não
   autenticam nem autorizam funcionários de verdade. Antes de produção, troque
   essa camada por um provedor de identidade e validação no servidor.
-- A aplicação não embute token. Integre `setTokenProvider()` em
-  `pwa/js/config.js` com o cliente de autenticação aprovado pelo sistema para
-  obter um access token vigente. Não coloque JWT no código-fonte, no manifest
+- A aplicação não embute token. Por padrão usa a chave do aparelho; uma
+  aplicação hospedeira pode substituí-la com `setTokenProvider()` em
+  `pwa/js/config.js`. Não coloque chaves ou JWT no código-fonte, no manifest
   ou em arquivos públicos.
-- O servidor precisa permitir a origem do PWA, `POST`, `OPTIONS` e o header
-  `Authorization` via CORS. O cliente não define `Content-Type` para que o
+- O servidor precisa permitir a origem do PWA, `GET`, `POST`, `OPTIONS` e os
+  headers `Authorization`, `Content-Type` e `Idempotency-Key` via CORS (na
+  RecebeAPI, `RECEBEAPI_CORS_ORIGENS`). O cliente não define `Content-Type` para que o
   navegador gere o boundary multipart.
 - Por padrão, `API_URL = "mock:"` usa o mock embutido no navegador
   (`pwa/js/mock-api.js`), que funciona também no GitHub Pages e registra os
@@ -76,8 +113,11 @@ mantidas no IndexedDB enquanto aguardam envio.
   a foto. Um 401 pausa a fila até a integração de autenticação fornecer token
   válido.
 - **Limpar lote** remove registros pendentes e com erro, mas não uploads em
-  andamento. O botão Enviar conta somente fotos pendentes.
-- O app exclui a foto do IndexedDB após sucesso e revoga a URL da miniatura.
+  andamento nem fotos que aguardam conferência; essas saem uma a uma, com
+  aviso de que a encomenda ainda não foi registrada. O botão Enviar conta somente fotos pendentes.
+- O app exclui a foto do IndexedDB após o registro da encomenda e revoga a URL
+  da miniatura. Fotos que aguardam conferência ficam no aparelho e contam no
+  limite da fila.
   Navegadores controlam seus próprios caches internos; a aplicação não salva
   fotos na galeria.
 
@@ -106,6 +146,6 @@ manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 
 Incremente `CACHE_NAME` em `pwa/sw.js` a cada release. Antes de produção,
 valide os ícones e a instalação, o modo offline, a atualização do Service
-Worker e o envio real em Android e iOS. Para evitar duplicação se a conexão
-cair depois de o servidor aceitar uma foto, o contrato de produção deve definir
-uma chave de idempotência estável por foto.
+Worker e o envio real em Android e iOS. Cada foto já leva uma chave de
+idempotência estável (`Idempotency-Key`), para que uma repetição depois de
+uma queda de conexão não duplique o registro.

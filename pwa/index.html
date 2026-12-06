@@ -47,6 +47,19 @@
           <button id="logout-button" class="button button-quiet" type="button">Sair</button>
         </div>
 
+        <details id="device-key-panel" class="device-key" hidden>
+          <summary>Chave do aparelho</summary>
+          <form id="device-key-form" class="form-stack">
+            <label for="device-key-input">Chave da RecebeAPI emitida para este aparelho (perfil pwa)</label>
+            <input id="device-key-input" name="device-key" type="password" autocomplete="off" spellcheck="false">
+            <p id="device-key-state" class="field-help"></p>
+            <div class="queue-actions">
+              <button class="button button-secondary" type="submit">Salvar chave</button>
+              <button id="device-key-remove" class="button button-quiet" type="button">Remover chave</button>
+            </div>
+          </form>
+        </details>
+
         <div class="form-stack">
           <label for="condominium-select">Condomínio autorizado</label>
           <select id="condominium-select"></select>
@@ -114,6 +127,23 @@
         <div id="photo-list" class="photo-list" aria-live="polite"></div>
         <p id="empty-queue" class="empty-queue">As fotos capturadas aparecerão aqui.</p>
       </section>
+
+      <dialog id="review-dialog" class="review-dialog" aria-labelledby="review-title">
+        <form id="review-form" class="form-stack">
+          <h2 id="review-title">Conferir leitura</h2>
+          <img id="review-photo" class="review-photo" alt="Foto da etiqueta enviada">
+          <p id="review-reasons" class="field-help"></p>
+          <label for="review-unit">Unidade</label>
+          <select id="review-unit" required></select>
+          <label id="review-recipient-label" for="review-recipient">Destinatário</label>
+          <select id="review-recipient" required></select>
+          <p id="review-error" class="location-result is-rejected" role="alert" hidden></p>
+          <div class="queue-actions">
+            <button id="review-submit" class="button button-primary" type="submit">Registrar encomenda</button>
+            <button id="review-cancel" class="button button-quiet" type="button">Cancelar</button>
+          </div>
+        </form>
+      </dialog>
 
       <button id="update-button" class="button button-update" type="button" hidden>
           Atualizar aplicativo
