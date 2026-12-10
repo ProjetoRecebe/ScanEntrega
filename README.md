@@ -75,6 +75,14 @@ mantidas no IndexedDB enquanto aguardam envio.
   no máximo 4000 px no lado maior e 9 MiB (a API aceita 10 MiB e lê em até
   3000 px). Largura, altura e origem (`foto` ou `video`) vão como campos extras,
   ignorados pela API.
+- **Foco.** Vários celulares têm mais de uma câmera traseira, e o navegador pode
+  abrir a ultra-angular, de foco fixo (no Galaxy S20 FE as fotos saíam com
+  distância focal de 1,74 mm, e a etiqueta ficava pequena e borrada de perto).
+  A PWA verifica se a câmera aberta oferece foco automático contínuo; se não,
+  tenta as outras traseiras, uma de cada vez, e guarda a escolhida no aparelho.
+  Com foco automático, liga o modo contínuo, e tocar na imagem foca naquele
+  ponto. Sem nenhuma câmera com foco automático, avisa para manter a etiqueta a
+  uns 30 cm.
 
 ### Outros servidores
 

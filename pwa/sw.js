@@ -1,4 +1,4 @@
-const CACHE_NAME = "scanentrega-v7";
+const CACHE_NAME = "scanentrega-v8";
 const APP_SHELL = [
   "./index.html",
   "./offline.html",

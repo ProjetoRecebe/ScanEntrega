@@ -515,7 +515,9 @@ async function handleStartCamera() {
   if (started) {
     stopCameraButton.disabled = false;
     startCameraButton.hidden = true;
-    setStatus("Câmera ativa. Cada foto é enviada assim que é tirada.");
+    setStatus(camera.autofocus === false
+      ? "Câmera ativa, mas sem foco automático: mantenha a etiqueta a uns 30 cm. Cada foto é enviada assim que é tirada."
+      : "Câmera ativa. Toque na imagem para focar; cada foto é enviada assim que é tirada.");
   } else {
     setCameraSessionClosed();
   }
@@ -815,6 +817,11 @@ captureReviewButton.addEventListener("click", () => {
   void openReview(target.id, target.mode);
 });
 captureButton.addEventListener("click", () => void handleCapture());
+video.addEventListener("click", (event) => {
+  if (!cameraReady) return;
+  const box = video.getBoundingClientRect();
+  void camera.focusAt((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
+});
 sendButton.addEventListener("click", () => {
   void syncQueue({ manual: true }).catch((error) => setStatus(`Falha no envio: ${error.message}`));
 });
