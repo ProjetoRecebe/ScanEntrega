@@ -140,6 +140,9 @@ export function setStatus(message) {
   const status = document.querySelector("#app-status");
   if (!status) throw new Error("A área de status não foi encontrada.");
   status.textContent = message;
+  // Com a câmera em tela cheia, o status da página fica escondido: repete-o sobre a câmera.
+  const feedback = document.querySelector("#capture-feedback");
+  if (feedback) feedback.textContent = message;
 }
 
 /**

@@ -18,10 +18,11 @@ mantidas no IndexedDB enquanto aguardam envio.
    a permissão do navegador e compara a posição com um ponto e raio fictícios;
    os modos **Simular** permitem testar aprovação, local fora da área e baixa
    precisão sem estar perto desses endereços.
-4. Após a validação, toque em **Iniciar captura** para abrir a câmera. Ela não é
-   iniciada ao carregar o app e é desligada ao encerrar a captura, sair do app
-   ou mudar de condomínio. A localização é conferida novamente a cada foto.
-   Capture uma foto e toque em **Enviar** para testar o mock. Os metadados
+4. Após a validação, toque em **Iniciar captura** para abrir a câmera em tela
+   cheia. Ela não é iniciada ao carregar o app e é desligada ao encerrar a
+   captura, sair do app ou mudar de condomínio. A localização é conferida
+   novamente a cada foto. Cada foto é enviada assim que é tirada, e o resultado
+   aparece sobre a câmera; **Enviar** fica para retomar a fila manualmente. Os metadados
    recebidos (incluindo os dados demo de funcionário e localização) aparecem no
    console do navegador.
 5. Para testar a fila offline, desligue a rede pelo DevTools ou coloque o
@@ -58,7 +59,9 @@ mantidas no IndexedDB enquanto aguardam envio.
 - **Resultado.** A foto só sai do aparelho quando a encomenda é registrada:
   - `201 registered`: encomenda registrada; a foto é removida da fila.
   - `200 confirmation_required`: o cartão fica amarelo, com os motivos e a
-    sugestão. **Conferir** abre a foto, a unidade e os moradores dela
+    sugestão. Sobre a câmera aparece **Conferir agora**, que fecha a câmera e
+    abre a conferência; o mesmo vale para **Conferir** no cartão. A conferência
+    mostra a foto (toque para ampliar em 2× e 4×), a unidade e os moradores dela
     (`GET /v1/unidades` e `/v1/unidades/{id}/moradores`); o porteiro confirma
     ou corrige, e a PWA chama `POST /v1/processamentos/{id}/confirmacao`.
   - `200 failed`: a etiqueta não foi lida. **Informar unidade** reenvia a

@@ -101,6 +101,10 @@
           <canvas id="capture-canvas" hidden></canvas>
 
           <div id="capture-controls" class="capture-controls" hidden>
+            <p id="capture-feedback" class="capture-feedback" role="status" aria-live="polite"></p>
+            <button id="capture-review-button" class="button button-review" type="button" hidden>
+              Conferir agora
+            </button>
             <button id="capture-button" class="button button-primary" type="button" disabled>
               Tirar foto
             </button>
@@ -131,7 +135,11 @@
       <dialog id="review-dialog" class="review-dialog" aria-labelledby="review-title">
         <form id="review-form" class="form-stack">
           <h2 id="review-title">Conferir leitura</h2>
-          <img id="review-photo" class="review-photo" alt="Foto da etiqueta enviada">
+          <button id="review-photo-button" class="review-photo-button" type="button"
+            aria-label="Ampliar a foto da etiqueta">
+            <img id="review-photo" class="review-photo" alt="Foto da etiqueta enviada">
+          </button>
+          <p class="field-help">Toque na foto para ampliar.</p>
           <p id="review-reasons" class="field-help"></p>
           <label for="review-unit">Unidade</label>
           <select id="review-unit" required></select>
@@ -143,6 +151,17 @@
             <button id="review-cancel" class="button button-quiet" type="button">Cancelar</button>
           </div>
         </form>
+      </dialog>
+
+      <dialog id="photo-viewer" class="photo-viewer" aria-label="Foto da etiqueta ampliada">
+        <div id="photo-viewer-frame" class="photo-viewer-frame">
+          <img id="photo-viewer-image" alt="Foto da etiqueta ampliada">
+        </div>
+        <div class="photo-viewer-actions">
+          <span id="photo-viewer-zoom" class="photo-viewer-zoom">1×</span>
+          <button id="photo-viewer-close" class="button button-quiet" type="button">Fechar</button>
+        </div>
+        <p class="photo-viewer-hint">Toque para ampliar em 2× e 4×; arraste para mover.</p>
       </dialog>
 
       <button id="update-button" class="button button-update" type="button" hidden>
