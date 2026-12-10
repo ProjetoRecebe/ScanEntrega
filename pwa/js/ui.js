@@ -72,9 +72,14 @@ export function renderPhotos(photos, actions) {
   const busy = photos.some((photo) => photo.status === "enviando");
   sendButton.textContent = `Enviar (${pendingCount})`;
   sendButton.disabled = pendingCount === 0 || busy;
+  // O envio é automático; o botão só aparece para retomar fotos que ficaram na fila.
+  sendButton.hidden = pendingCount === 0;
   clearButton.disabled = photos.length === 0 || busy;
 
-  for (const photo of photos) {
+  // As que pedem ação do porteiro vêm primeiro, na ordem em que foram tiradas.
+  const needsAction = (photo) => photo.status === "confirmacao" || photo.status === "falhou";
+  const ordered = [...photos.filter(needsAction), ...photos.filter((photo) => !needsAction(photo))];
+  for (const photo of ordered) {
     let url = objectUrls.get(photo.id);
     if (!url) {
       url = URL.createObjectURL(photo.blob);
@@ -140,6 +145,9 @@ export function setStatus(message) {
   const status = document.querySelector("#app-status");
   if (!status) throw new Error("A área de status não foi encontrada.");
   status.textContent = message;
+  // Com a câmera em tela cheia, o status da página fica escondido: repete-o sobre a câmera.
+  const feedback = document.querySelector("#capture-feedback");
+  if (feedback) feedback.textContent = message;
 }
 
 /**

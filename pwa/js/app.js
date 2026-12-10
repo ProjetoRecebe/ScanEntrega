@@ -78,16 +78,27 @@ const reviewForm = document.querySelector("#review-form");
 const reviewTitle = document.querySelector("#review-title");
 const reviewPhoto = document.querySelector("#review-photo");
 const reviewReasons = document.querySelector("#review-reasons");
+const reviewQueue = document.querySelector("#review-queue");
 const reviewUnit = document.querySelector("#review-unit");
 const reviewRecipient = document.querySelector("#review-recipient");
 const reviewRecipientLabel = document.querySelector("#review-recipient-label");
 const reviewError = document.querySelector("#review-error");
 const reviewSubmit = document.querySelector("#review-submit");
 const reviewCancel = document.querySelector("#review-cancel");
+const reviewPhotoButton = document.querySelector("#review-photo-button");
+const captureReviewButton = document.querySelector("#capture-review-button");
+const cameraFeedback = document.querySelector("#capture-feedback");
+const photoViewer = document.querySelector("#photo-viewer");
+const photoViewerFrame = document.querySelector("#photo-viewer-frame");
+const photoViewerImage = document.querySelector("#photo-viewer-image");
+const photoViewerZoom = document.querySelector("#photo-viewer-zoom");
+const photoViewerClose = document.querySelector("#photo-viewer-close");
 if (
   !deviceKeyPanel || !deviceKeyForm || !deviceKeyInput || !deviceKeyState || !deviceKeyRemove
-  || !reviewDialog || !reviewForm || !reviewTitle || !reviewPhoto || !reviewReasons || !reviewUnit
+  || !reviewDialog || !reviewForm || !reviewTitle || !reviewPhoto || !reviewReasons || !reviewQueue || !reviewUnit
   || !reviewRecipient || !reviewRecipientLabel || !reviewError || !reviewSubmit || !reviewCancel
+  || !reviewPhotoButton || !captureReviewButton || !cameraFeedback || !photoViewer || !photoViewerFrame
+  || !photoViewerImage || !photoViewerZoom || !photoViewerClose
 ) {
   throw new Error("A interface do ScanEntrega está incompleta.");
 }
@@ -126,12 +137,23 @@ let cameraActive = false;
 let serviceWorkerRegistration = null;
 let reloadingForUpdate = false;
 let hadServiceWorkerController = Boolean(navigator.serviceWorker?.controller);
+// Foto que pede ação do porteiro, oferecida pelo botão "Conferir agora" sobre a câmera.
+let captureReviewTarget = null;
+// Fotos tremidas recusadas em seguida; a segunda é aceita.
+let blurryInARow = 0;
+// Ao encerrar a captura com fotos ainda em leitura, a conferência abre quando a primeira precisar.
+let reviewWhenReady = false;
+let openingReview = false;
 
 function setCameraSessionClosed(message = "A câmera está fechada. Toque em Iniciar captura quando estiver pronto.") {
   cameraActive = false;
   cameraReady = false;
   cameraPanel.hidden = true;
   captureControls.hidden = true;
+  document.body.classList.remove("is-capturing");
+  captureReviewButton.hidden = true;
+  captureReviewTarget = null;
+  cameraFeedback.textContent = "";
   startCameraButton.hidden = !validatedLocation;
   startCameraButton.disabled = false;
   startCameraButton.textContent = "Iniciar captura";
@@ -172,12 +194,67 @@ async function refreshQueue() {
     onReview: (id) => void openReview(id, "confirmar"),
     onInformUnit: (id) => void openReview(id, "unidade"),
   });
+  if (reviewWhenReady) void continuePendingReview(photos);
+  // Leituras que chegam com a conferência aberta entram na contagem da fila.
+  if (review && reviewDialog.open) showReviewQueue(countOtherReviews(photos, review.id));
   const remainingSlots = MAX_QUEUE_SIZE - photos.length;
   setQueueWarning(
     remainingSlots <= 0
       ? `Fila cheia (${MAX_QUEUE_SIZE} fotos). Envie ou remova fotos para continuar.`
       : "",
   );
+}
+
+function needsReview(photo) {
+  return photo.status === "confirmacao" || photo.status === "falhou";
+}
+
+function inFlight(photo) {
+  return photo.status === "enviando" || photo.status === "pendente";
+}
+
+function countOtherReviews(photos, id) {
+  return photos.filter((item) => item.id !== id && needsReview(item)).length;
+}
+
+function showReviewQueue(others) {
+  reviewQueue.textContent = others > 0 ? `Depois desta, mais ${others} para conferir.` : "";
+  reviewQueue.hidden = others === 0;
+}
+
+/** Abre a conferência da foto mais antiga que precisa dela; false se não há nenhuma. */
+async function openNextReview(photos = null) {
+  if (openingReview || reviewDialog.open || cameraActive) return false;
+  const next = (photos ?? await listarFotos()).find(needsReview);
+  if (!next) return false;
+  openingReview = true;
+  try {
+    await openReview(next.id, next.status === "confirmacao" ? "confirmar" : "unidade");
+  } finally {
+    openingReview = false;
+  }
+  return true;
+}
+
+async function continuePendingReview(photos) {
+  if (!reviewWhenReady || cameraActive || reviewDialog.open || openingReview) return;
+  if (photos.some(needsReview)) {
+    reviewWhenReady = false;
+    await openNextReview(photos);
+  } else if (!photos.some(inFlight) || !navigator.onLine) {
+    reviewWhenReady = false;
+  }
+}
+
+/** Depois de encerrar a captura: confere as pendências, ou espera a leitura das fotos enviadas. */
+async function reviewAfterCapture() {
+  const photos = await listarFotos();
+  if (await openNextReview(photos)) return;
+  const reading = photos.filter(inFlight).length;
+  if (reading > 0 && navigator.onLine) {
+    reviewWhenReady = true;
+    setStatus(`Aguardando a leitura de ${reading} ${reading === 1 ? "foto" : "fotos"}. Se precisar de conferência, ela abre sozinha.`);
+  }
 }
 
 async function handleRemove(id) {
@@ -225,9 +302,75 @@ function captureMetadata() {
   };
 }
 
+function signalCapture() {
+  cameraPanel.classList.remove("is-flash");
+  // Reinicia a animação do flash a cada foto.
+  void cameraPanel.offsetWidth;
+  cameraPanel.classList.add("is-flash");
+  try {
+    navigator.vibrate?.(60);
+  } catch {
+    // Sem vibração neste aparelho.
+  }
+}
+
+function offerReview(id, mode) {
+  captureReviewTarget = { id, mode };
+  captureReviewButton.textContent = mode === "confirmar" ? "Conferir agora" : "Informar unidade agora";
+  captureReviewButton.hidden = !cameraActive;
+}
+
+/** Mostra sobre a câmera o que aconteceu com a foto recém-enviada. */
+async function showCaptureOutcome(id) {
+  const photo = (await listarFotos()).find((item) => item.id === id);
+  if (!photo) {
+    setStatus(usesRealApi() ? "Encomenda registrada." : "Foto enviada.");
+    return;
+  }
+  if (photo.status === "confirmacao") {
+    const reasons = describeReasons(photo.result?.reasons);
+    setStatus(`A leitura precisa de conferência${reasons ? `: ${reasons}` : ""}.`);
+    offerReview(id, "confirmar");
+  } else if (photo.status === "falhou") {
+    setStatus("A etiqueta não foi lida. Informe a unidade ou tire outra foto.");
+    offerReview(id, "unidade");
+  } else if (photo.status === "erro") {
+    setStatus(`A foto não foi aceita: ${photo.lastError ?? "falha no envio"}`);
+  } else if (photo.lastError) {
+    setStatus(`${photo.lastError} A foto continua na fila e será enviada depois.`);
+  } else {
+    setStatus("A foto está na fila e será enviada em seguida.");
+  }
+}
+
+/** Envia a foto logo após a captura, sem esperar o porteiro tocar em Enviar. */
+async function sendCaptured(id) {
+  if (!navigator.onLine) {
+    setStatus("Sem conexão. A foto ficou salva e será enviada quando a conexão voltar.");
+    return;
+  }
+  if (!employee) return;
+  setStatus("Foto capturada. Enviando…");
+  try {
+    // Outro envio em andamento só leva as fotos que já estavam na fila quando começou.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      // manual: a foto nova vai agora, mesmo com outra da fila aguardando nova tentativa.
+      const result = await syncQueue({ manual: true });
+      if (!result.locked) break;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    await showCaptureOutcome(id);
+  } catch (error) {
+    setStatus(`Falha no envio: ${error.message}. A foto continua na fila.`);
+  }
+}
+
 async function handleCapture() {
   if (!cameraReady || !validatedLocation?.approved) return;
   setCaptureEnabled(false);
+  captureButton.textContent = "Capturando…";
+  captureReviewButton.hidden = true;
+  captureReviewTarget = null;
   try {
     const captureEmployee = employee;
     const captureCondominium = selectedCondominium();
@@ -275,23 +418,35 @@ async function handleCapture() {
     const photo = await camera.capture();
     if (!photo) return;
     const quality = await assessImage(photo.blob);
-    if (!quality.accepted) {
-      setStatus(`Foto inadequada. Ajuste a luz/posição e tente novamente (${quality.reason}).`);
+    const blurry = quality.accepted === false && quality.sharpness !== null;
+    if (!quality.accepted && !(blurry && blurryInARow >= 1)) {
+      if (blurry) {
+        blurryInARow += 1;
+        setStatus("A foto saiu tremida ou fora de foco. Segure firme, toque na etiqueta para focar e tire de novo.");
+      } else {
+        setStatus(`Foto inadequada. Ajuste a luz/posição e tente novamente (${quality.reason}).`);
+      }
       return;
     }
+    // Duas tremidas seguidas: aceita a segunda, para um alarme falso não travar a captura.
+    blurryInARow = 0;
 
-    await adicionarFoto(photo.blob, batchId, {
+    const id = await adicionarFoto(photo.blob, batchId, {
       ...captureMetadata(),
       photoWidth: photo.width,
       photoHeight: photo.height,
       photoSource: photo.source,
     });
+    signalCapture();
     await refreshQueue();
     const size = photo.width ? ` (${photo.width}×${photo.height})` : "";
     setStatus(`Foto capturada${size} e salva na fila com os dados do funcionário e da localização.`);
+    // Não espera o envio: o porteiro pode fotografar a próxima etiqueta enquanto esta sobe.
+    void sendCaptured(id);
   } catch (error) {
     setStatus(`Não foi possível capturar a foto: ${error.message}`);
   } finally {
+    captureButton.textContent = "Tirar foto";
     setCaptureEnabled(cameraReady && cameraActive);
   }
 }
@@ -387,6 +542,7 @@ async function handleLocationValidation() {
 
 function handleLogout() {
   locationValidationId += 1;
+  reviewWhenReady = false;
   camera.stop();
   validatedLocation = null;
   employee = null;
@@ -417,17 +573,22 @@ async function handleStartCamera() {
     setStatus("Valide o local e use HTTPS antes de abrir a câmera.");
     return;
   }
+  reviewWhenReady = false;
   startCameraButton.disabled = true;
   startCameraButton.textContent = "Abrindo câmera…";
   stopCameraButton.disabled = true;
   cameraPanel.hidden = false;
   captureControls.hidden = false;
+  document.body.classList.add("is-capturing");
+  cameraFeedback.textContent = "";
   cameraActive = true;
   const started = await camera.start();
   if (started) {
     stopCameraButton.disabled = false;
     startCameraButton.hidden = true;
-    setStatus("Câmera ativa. Encerre a captura quando terminar.");
+    setStatus(camera.autofocus === false
+      ? "Câmera ativa, mas sem foco automático: mantenha a etiqueta a uns 30 cm. Cada foto é enviada assim que é tirada."
+      : "Câmera ativa. Toque na imagem para focar; cada foto é enviada assim que é tirada.");
   } else {
     setCameraSessionClosed();
   }
@@ -512,8 +673,11 @@ async function loadResidents(unitId, selectedId = null) {
 }
 
 async function openReview(id, mode) {
-  const photo = (await listarFotos()).find((item) => item.id === id);
-  if (!photo) return;
+  const photos = await listarFotos();
+  const photo = photos.find((item) => item.id === id);
+  if (!photo || reviewDialog.open) return;
+  reviewWhenReady = false;
+  const others = countOtherReviews(photos, id);
   const suggestion = mode === "confirmar" ? photo.result?.suggestion ?? null : null;
   review = { id, mode, photo, unitId: suggestion?.unit_id ?? null, url: URL.createObjectURL(photo.blob) };
   reviewPhoto.src = review.url;
@@ -521,6 +685,7 @@ async function openReview(id, mode) {
   reviewReasons.textContent = mode === "confirmar"
     ? `A leitura precisa de conferência: ${describeReasons(photo.result?.reasons) || "confirme os dados"}.`
     : photo.result?.message ?? "A etiqueta não pôde ser lida. Informe a unidade para reenviar a foto.";
+  showReviewQueue(others);
   reviewRecipient.hidden = mode !== "confirmar";
   reviewRecipientLabel.hidden = mode !== "confirmar";
   reviewRecipient.required = mode === "confirmar";
@@ -545,14 +710,54 @@ async function openReview(id, mode) {
   }
 }
 
-function closeReview() {
-  if (reviewDialog.open) reviewDialog.close();
+const ZOOM_LEVELS = [1, 2, 4];
+let viewerZoom = 0;
+
+function setViewerZoom(index, focusX = 0.5, focusY = 0.5) {
+  viewerZoom = index;
+  const zoom = ZOOM_LEVELS[index];
+  photoViewerImage.style.width = `${zoom * 100}%`;
+  photoViewerImage.style.cursor = index === ZOOM_LEVELS.length - 1 ? "zoom-out" : "zoom-in";
+  photoViewerZoom.textContent = `${zoom}×`;
+  // Mantém no centro o ponto tocado.
+  const frame = photoViewerFrame;
+  frame.scrollLeft = focusX * photoViewerImage.clientWidth - frame.clientWidth / 2;
+  frame.scrollTop = focusY * photoViewerImage.clientHeight - frame.clientHeight / 2;
 }
 
-reviewDialog.addEventListener("close", () => {
+function openPhotoViewer() {
+  if (!reviewPhoto.src) return;
+  photoViewerImage.src = reviewPhoto.src;
+  photoViewer.showModal();
+  setViewerZoom(0);
+}
+
+photoViewerImage.addEventListener("click", (event) => {
+  const box = photoViewerImage.getBoundingClientRect();
+  const focusX = (event.clientX - box.left) / box.width;
+  const focusY = (event.clientY - box.top) / box.height;
+  setViewerZoom((viewerZoom + 1) % ZOOM_LEVELS.length, focusX, focusY);
+});
+photoViewerClose.addEventListener("click", () => photoViewer.close());
+photoViewer.addEventListener("close", () => photoViewerImage.removeAttribute("src"));
+reviewPhotoButton.addEventListener("click", openPhotoViewer);
+
+function cleanupReview() {
+  if (photoViewer.open) photoViewer.close();
   if (review?.url) URL.revokeObjectURL(review.url);
   reviewPhoto.removeAttribute("src");
   review = null;
+}
+
+function closeReview() {
+  if (reviewDialog.open) reviewDialog.close();
+  // Limpa já: o evento "close" chega depois, quando a próxima conferência pode estar aberta.
+  cleanupReview();
+}
+
+reviewDialog.addEventListener("close", () => {
+  // Fechada pelo Esc ou pelo botão voltar; se outra conferência já abriu, não mexe nela.
+  if (!reviewDialog.open) cleanupReview();
 });
 
 async function handleReviewUnitChange() {
@@ -571,6 +776,7 @@ async function finishConfirmation(id, message) {
   closeReview();
   await refreshQueue();
   setStatus(message);
+  await openNextReview();
 }
 
 async function handleReviewSubmit(event) {
@@ -591,6 +797,7 @@ async function handleReviewSubmit(event) {
       closeReview();
       await refreshQueue();
       setStatus("Foto pronta para reenvio com a unidade informada.");
+      await openNextReview();
       if (navigator.onLine && employee) await syncQueue({ manual: true });
       return;
     }
@@ -686,8 +893,22 @@ locationMode.addEventListener("change", () => {
 });
 validateLocationButton.addEventListener("click", () => void handleLocationValidation());
 startCameraButton.addEventListener("click", () => void handleStartCamera());
-stopCameraButton.addEventListener("click", handleStopCamera);
+stopCameraButton.addEventListener("click", () => {
+  handleStopCamera();
+  void reviewAfterCapture();
+});
+captureReviewButton.addEventListener("click", () => {
+  const target = captureReviewTarget;
+  if (!target) return;
+  handleStopCamera();
+  void openReview(target.id, target.mode);
+});
 captureButton.addEventListener("click", () => void handleCapture());
+video.addEventListener("click", (event) => {
+  if (!cameraReady) return;
+  const box = video.getBoundingClientRect();
+  void camera.focusAt((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
+});
 sendButton.addEventListener("click", () => {
   void syncQueue({ manual: true }).catch((error) => setStatus(`Falha no envio: ${error.message}`));
 });

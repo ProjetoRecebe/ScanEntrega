@@ -18,10 +18,16 @@ mantidas no IndexedDB enquanto aguardam envio.
    a permissão do navegador e compara a posição com um ponto e raio fictícios;
    os modos **Simular** permitem testar aprovação, local fora da área e baixa
    precisão sem estar perto desses endereços.
-4. Após a validação, toque em **Iniciar captura** para abrir a câmera. Ela não é
-   iniciada ao carregar o app e é desligada ao encerrar a captura, sair do app
-   ou mudar de condomínio. A localização é conferida novamente a cada foto.
-   Capture uma foto e toque em **Enviar** para testar o mock. Os metadados
+4. Após a validação, toque em **Iniciar captura** para abrir a câmera em tela
+   cheia. Ela não é iniciada ao carregar o app e é desligada ao encerrar a
+   captura, sair do app ou mudar de condomínio. A localização é conferida
+   novamente a cada foto. Cada foto é enviada assim que é tirada, e o resultado
+   aparece sobre a câmera; **Enviar** só aparece quando há fotos esperando na
+   fila, para retomá-las manualmente. Uma foto tremida ou fora de foco é
+   recusada com aviso; se a seguinte também sair tremida, ela é aceita, para um
+   alarme falso não travar a captura. Ao tocar em **Encerrar captura**, a
+   conferência abre sozinha na primeira foto que precisar dela, ou assim que
+   chegar a leitura das fotos ainda em envio. Os metadados
    recebidos (incluindo os dados demo de funcionário e localização) aparecem no
    console do navegador.
 5. Para testar a fila offline, desligue a rede pelo DevTools ou coloque o
@@ -58,9 +64,14 @@ mantidas no IndexedDB enquanto aguardam envio.
 - **Resultado.** A foto só sai do aparelho quando a encomenda é registrada:
   - `201 registered`: encomenda registrada; a foto é removida da fila.
   - `200 confirmation_required`: o cartão fica amarelo, com os motivos e a
-    sugestão. **Conferir** abre a foto, a unidade e os moradores dela
+    sugestão. Sobre a câmera aparece **Conferir agora**, que fecha a câmera e
+    abre a conferência; o mesmo vale para **Conferir** no cartão. A conferência
+    mostra a foto (toque para ampliar em 2× e 4×), a unidade e os moradores dela
     (`GET /v1/unidades` e `/v1/unidades/{id}/moradores`); o porteiro confirma
     ou corrige, e a PWA chama `POST /v1/processamentos/{id}/confirmacao`.
+    Depois de registrar, a próxima foto a conferir abre em seguida; a
+    conferência mostra quantas faltam. **Cancelar** interrompe a sequência.
+    Os cartões a conferir aparecem primeiro na lista, na largura da tela.
   - `200 failed`: a etiqueta não foi lida. **Informar unidade** reenvia a
     mesma foto com `unit_id`, com uma nova chave de idempotência; o resultado
     volta a seguir as regras acima. Ou remova a foto e tire outra.
@@ -72,6 +83,20 @@ mantidas no IndexedDB enquanto aguardam envio.
   no máximo 4000 px no lado maior e 9 MiB (a API aceita 10 MiB e lê em até
   3000 px). Largura, altura e origem (`foto` ou `video`) vão como campos extras,
   ignorados pela API.
+- **Nitidez.** Além do brilho, a PWA mede a nitidez da metade central da foto
+  (variância do laplaciano, com a foto reduzida a 1000 px no lado maior). O
+  limite, 400, veio do teste com um Galaxy S20 FE:
+  - as fotos legíveis ficaram entre 773 e 1771;
+  - uma foto tremida, sem nenhum texto lido, ficou em 328;
+  - as fotos da lente de foco fixo ficaram entre 97 e 151.
+- **Foco.** Vários celulares têm mais de uma câmera traseira, e o navegador pode
+  abrir a ultra-angular, de foco fixo (no Galaxy S20 FE as fotos saíam com
+  distância focal de 1,74 mm, e a etiqueta ficava pequena e borrada de perto).
+  A PWA verifica se a câmera aberta oferece foco automático contínuo; se não,
+  tenta as outras traseiras, uma de cada vez, e guarda a escolhida no aparelho.
+  Com foco automático, liga o modo contínuo, e tocar na imagem foca naquele
+  ponto. Sem nenhuma câmera com foco automático, avisa para manter a etiqueta a
+  uns 30 cm.
 
 ### Outros servidores
 

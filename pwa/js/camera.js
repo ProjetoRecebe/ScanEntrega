@@ -22,6 +22,59 @@ function cameraErrorMessage(error) {
   return "Não foi possível iniciar a câmera. Verifique as permissões e tente novamente.";
 }
 
+// Câmera traseira escolhida neste aparelho, para não repetir a busca a cada abertura.
+const CAMERA_KEY = "scanentrega.camera";
+
+const VIDEO_SIZE = {
+  // Em 1920×1080 a etiqueta fica pequena demais para o OCR ler a unidade; pede o máximo
+  // que a câmera oferecer. A foto ainda é tirada por ImageCapture quando disponível.
+  width: { ideal: 3840 },
+  height: { ideal: 2160 },
+};
+
+function stopStream(stream) {
+  stream?.getTracks().forEach((track) => track.stop());
+}
+
+function trackCapabilities(stream) {
+  const track = stream?.getVideoTracks()[0];
+  try {
+    return track?.getCapabilities?.() ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** Foco automático contínuo: a lente ultra-angular de vários celulares tem foco fixo e não o oferece. */
+function hasAutofocus(stream) {
+  return trackCapabilities(stream).focusMode?.includes("continuous") ?? false;
+}
+
+function rememberCamera(stream) {
+  const deviceId = stream?.getVideoTracks()[0]?.getSettings?.().deviceId;
+  try {
+    if (deviceId) localStorage.setItem(CAMERA_KEY, deviceId);
+  } catch {
+    // Sem armazenamento local: a busca se repete na próxima abertura.
+  }
+}
+
+function forgetCamera() {
+  try {
+    localStorage.removeItem(CAMERA_KEY);
+  } catch {
+    // Nada a esquecer.
+  }
+}
+
+function savedCamera() {
+  try {
+    return localStorage.getItem(CAMERA_KEY);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Controls a live camera stream and captures JPEG blobs without saving to the gallery.
  */
@@ -31,6 +84,7 @@ export class CameraController {
   #stream = null;
   #startRequestId = 0;
   #capturing = false;
+  #autofocus = false;
   #onMessage;
 
   /**
@@ -62,16 +116,7 @@ export class CameraController {
 
     const requestId = ++this.#startRequestId;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: "environment" },
-          // Em 1920×1080 a etiqueta fica pequena demais para o OCR ler a unidade; pede o máximo
-          // que a câmera oferecer. A foto ainda é tirada por ImageCapture quando disponível.
-          width: { ideal: 3840 },
-          height: { ideal: 2160 },
-        },
-        audio: false,
-      });
+      const stream = await this.#openBackCamera(requestId);
       if (requestId !== this.#startRequestId || document.hidden) {
         stream.getTracks().forEach((track) => track.stop());
         if (requestId === this.#startRequestId) {
@@ -96,6 +141,10 @@ export class CameraController {
         }
         return false;
       }
+      this.#autofocus = hasAutofocus(stream);
+      if (this.#autofocus) {
+        stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+      }
       this.#onMessage("Câmera pronta.");
       return true;
     } catch (error) {
@@ -105,6 +154,94 @@ export class CameraController {
       }
       return false;
     }
+  }
+
+  /** Se a câmera aberta tem foco automático (null antes de abrir). */
+  get autofocus() {
+    return this.#stream ? this.#autofocus : null;
+  }
+
+  /**
+   * Abre a câmera traseira que tem foco automático. O navegador pode escolher a ultra-angular,
+   * de foco fixo, que deixa a etiqueta pequena e borrada de perto; nesse caso tenta as outras
+   * traseiras, uma de cada vez (vários aparelhos não abrem duas câmeras ao mesmo tempo).
+   */
+  async #openBackCamera(requestId) {
+    const open = (video) => navigator.mediaDevices.getUserMedia({ video: { ...VIDEO_SIZE, ...video }, audio: false });
+    const saved = savedCamera();
+    if (saved) {
+      try {
+        return await open({ deviceId: { exact: saved } });
+      } catch {
+        forgetCamera();
+      }
+    }
+
+    let stream = await open({ facingMode: { ideal: "environment" } });
+    if (hasAutofocus(stream) || !navigator.mediaDevices.enumerateDevices) {
+      if (hasAutofocus(stream)) rememberCamera(stream);
+      return stream;
+    }
+
+    const firstId = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+    const others = (await navigator.mediaDevices.enumerateDevices()).filter((device) => (
+      device.kind === "videoinput"
+      && device.deviceId
+      && device.deviceId !== firstId
+      && !/front|frontal|user/i.test(device.label)
+    ));
+    if (others.length === 0) return stream;
+
+    stopStream(stream);
+    for (const device of others) {
+      if (requestId !== this.#startRequestId || document.hidden) break;
+      let candidate;
+      try {
+        candidate = await open({ deviceId: { exact: device.deviceId } });
+      } catch {
+        continue;
+      }
+      if (hasAutofocus(candidate)) {
+        rememberCamera(candidate);
+        return candidate;
+      }
+      stopStream(candidate);
+    }
+    // Nenhuma traseira com foco automático: volta à que o navegador escolheu e guarda a escolha,
+    // para não repetir a busca a cada abertura.
+    const fallback = await open(firstId ? { deviceId: { exact: firstId } } : { facingMode: { ideal: "environment" } });
+    rememberCamera(fallback);
+    return fallback;
+  }
+
+  /**
+   * Foca no ponto tocado da pré-visualização (x e y de 0 a 1), quando a câmera permite.
+   * @returns {Promise<boolean>}
+   */
+  async focusAt(x, y) {
+    const track = this.#stream?.getVideoTracks()[0];
+    const modes = trackCapabilities(this.#stream).focusMode ?? [];
+    if (!track || modes.length === 0) return false;
+    const focusMode = modes.includes("single-shot") ? "single-shot" : modes.includes("continuous") ? "continuous" : null;
+    if (!focusMode) return false;
+    try {
+      await track.applyConstraints({ advanced: [{ pointsOfInterest: [{ x, y }], focusMode }] });
+    } catch {
+      try {
+        await track.applyConstraints({ advanced: [{ focusMode }] });
+      } catch {
+        return false;
+      }
+    }
+    if (focusMode === "single-shot" && modes.includes("continuous")) {
+      // Depois de focar no ponto, volta ao contínuo para a próxima etiqueta.
+      setTimeout(() => {
+        if (this.#stream?.getVideoTracks()[0] === track) {
+          track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+        }
+      }, 2500);
+    }
+    return true;
   }
 
   stop() {
