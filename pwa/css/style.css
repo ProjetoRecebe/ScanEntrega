@@ -267,8 +267,8 @@ button:focus-visible {
 
 .photo-list {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
-  overflow-x: auto;
   padding: 10px 2px 6px;
   scrollbar-width: thin;
 }
@@ -385,22 +385,42 @@ button:focus-visible {
 
 }
 
+/* Cartões que pedem conferência ocupam a linha toda: foto à esquerda, texto e ações à direita. */
 .photo-card.is-review {
-  flex-basis: 184px;
+  display: grid;
+  flex: 1 1 100%;
+  grid-template-columns: 110px 1fr;
+  grid-template-rows: 1fr auto;
   border-color: #fdb022;
   background: #fffaeb;
 }
 
 .photo-card.is-review img {
-  width: 182px;
+  grid-row: 1 / span 2;
+  height: 100%;
+  min-height: 104px;
 }
 
 .photo-card.is-review .photo-card-label {
+  padding: 8px 10px 4px;
+  font-size: 0.8rem;
   white-space: normal;
 }
 
 .photo-card.is-review .photo-card-actions {
-  flex-wrap: wrap;
+  padding: 0 8px 8px;
+}
+
+.photo-card.is-review .photo-action {
+  min-height: 36px;
+  font-size: 0.8rem;
+}
+
+.review-queue {
+  margin: 0;
+  color: #b54708;
+  font-size: 0.85rem;
+  font-weight: 600;
 }
 
 .photo-card-suggestion {

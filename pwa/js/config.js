@@ -3,6 +3,9 @@
 export const API_URL = "mock:";
 export const MIN_BRIGHTNESS = 40;
 export const MAX_BRIGHTNESS = 220;
+// Nitidez mínima (variância do laplaciano, ver quality.js). No teste com um Galaxy S20 FE, as fotos
+// legíveis ficaram entre 773 e 1771; uma tremida, sem texto lido, em 328; as de lente de foco fixo, 97–151.
+export const MIN_SHARPNESS = 400;
 export const MAX_QUEUE_SIZE = 20;
 export const REQUEST_TIMEOUT_MS = 30_000;
 export const RETRY_BASE_DELAY_MS = 2_000;

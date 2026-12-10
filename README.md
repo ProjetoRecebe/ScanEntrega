@@ -22,7 +22,12 @@ mantidas no IndexedDB enquanto aguardam envio.
    cheia. Ela não é iniciada ao carregar o app e é desligada ao encerrar a
    captura, sair do app ou mudar de condomínio. A localização é conferida
    novamente a cada foto. Cada foto é enviada assim que é tirada, e o resultado
-   aparece sobre a câmera; **Enviar** fica para retomar a fila manualmente. Os metadados
+   aparece sobre a câmera; **Enviar** só aparece quando há fotos esperando na
+   fila, para retomá-las manualmente. Uma foto tremida ou fora de foco é
+   recusada com aviso; se a seguinte também sair tremida, ela é aceita, para um
+   alarme falso não travar a captura. Ao tocar em **Encerrar captura**, a
+   conferência abre sozinha na primeira foto que precisar dela, ou assim que
+   chegar a leitura das fotos ainda em envio. Os metadados
    recebidos (incluindo os dados demo de funcionário e localização) aparecem no
    console do navegador.
 5. Para testar a fila offline, desligue a rede pelo DevTools ou coloque o
@@ -64,6 +69,9 @@ mantidas no IndexedDB enquanto aguardam envio.
     mostra a foto (toque para ampliar em 2× e 4×), a unidade e os moradores dela
     (`GET /v1/unidades` e `/v1/unidades/{id}/moradores`); o porteiro confirma
     ou corrige, e a PWA chama `POST /v1/processamentos/{id}/confirmacao`.
+    Depois de registrar, a próxima foto a conferir abre em seguida; a
+    conferência mostra quantas faltam. **Cancelar** interrompe a sequência.
+    Os cartões a conferir aparecem primeiro na lista, na largura da tela.
   - `200 failed`: a etiqueta não foi lida. **Informar unidade** reenvia a
     mesma foto com `unit_id`, com uma nova chave de idempotência; o resultado
     volta a seguir as regras acima. Ou remova a foto e tire outra.
@@ -75,6 +83,12 @@ mantidas no IndexedDB enquanto aguardam envio.
   no máximo 4000 px no lado maior e 9 MiB (a API aceita 10 MiB e lê em até
   3000 px). Largura, altura e origem (`foto` ou `video`) vão como campos extras,
   ignorados pela API.
+- **Nitidez.** Além do brilho, a PWA mede a nitidez da metade central da foto
+  (variância do laplaciano, com a foto reduzida a 1000 px no lado maior). O
+  limite, 400, veio do teste com um Galaxy S20 FE:
+  - as fotos legíveis ficaram entre 773 e 1771;
+  - uma foto tremida, sem nenhum texto lido, ficou em 328;
+  - as fotos da lente de foco fixo ficaram entre 97 e 151.
 - **Foco.** Vários celulares têm mais de uma câmera traseira, e o navegador pode
   abrir a ultra-angular, de foco fixo (no Galaxy S20 FE as fotos saíam com
   distância focal de 1,74 mm, e a etiqueta ficava pequena e borrada de perto).
